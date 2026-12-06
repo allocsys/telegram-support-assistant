@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.env
+*.log
+*.pdf
+data/*.pdf
+data/*.md
+!data/faq.example.md
+data/chroma/
+data/questions.log
+data/unanswered.log

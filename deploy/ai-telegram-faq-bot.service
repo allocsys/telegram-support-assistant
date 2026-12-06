@@ -1,0 +1,16 @@
+[Unit]
+Description=AI Telegram FAQ Chatbot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/ai-telegram-faq-chatbot
+ExecStart=/opt/ai-telegram-faq-chatbot/.venv/bin/python main.py
+Restart=on-failure
+RestartSec=10
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,24 @@
+services:
+  - type: worker
+    name: telegram-docs-rag-bot
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: BOT_TOKEN
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GEMINI_API_KEYS
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      # Mock demo documents ship in the repo (demo/faq.md). Real client
+      # documents go in data/ (gitignored) on a real deployment.
+      - key: DOCS_DIR
+        value: demo

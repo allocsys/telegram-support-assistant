@@ -1,0 +1,6 @@
+# Conservative lint: real bugs only (pyflakes + syntax/import errors).
+line-length = 100
+target-version = "py311"
+
+[lint]
+select = ["E4", "E7", "E9", "F"]
