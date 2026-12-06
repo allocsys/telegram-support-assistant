@@ -1106,7 +1106,6 @@ async def _relay_to_staff(context: ContextTypes.DEFAULT_TYPE, session, message) 
         )
     except Exception as exc:
         log.warning("handoff: could not relay a message to the staff chat: %s", exc)
-        await _safe_reply(Update(0, message=message), HANDOFF_DOWN_TEXT) if False else None
         try:
             await message.reply_text(HANDOFF_DOWN_TEXT)
         except Exception:
