@@ -99,7 +99,7 @@ def admin_menu(*, owner: bool = False) -> list[Row]:
     rows: list[Row] = [
         [("🔄 Reload documents", "admin:reload"), ("📊 Stats", "admin:stats")],
         [("📄 Documents", "admin:docs"), ("⬆️ Upload", "admin:upload")],
-        [("👥 Group mode", "admin:groupmode")],
+        [("👥 Group mode", "admin:groupmode"), ("📋 Chat log", "admin:log")],
     ]
     if owner:
         rows.append([("🗑 Delete data", "del:home")])
@@ -151,7 +151,7 @@ _CALLBACK = re.compile(
     r"|menu:qp:(?P<page>\d{1,3})"
     r"|menu:(?P<menu>questions|help|home|admin|noop)"
     r"|admin:gm:(?P<gm>mention|questions|all|reset)"
-    r"|admin:(?P<admin>reload|stats|docs|upload|groupmode)"
+    r"|admin:(?P<admin>reload|stats|docs|upload|groupmode|log)"
     r"|del:(?P<del>home)"
     r"|del:cat:(?P<delcat>docs|logs|settings|access|all)"
     r"|del:ok:(?P<delok>docs|logs|settings|access|all)"
