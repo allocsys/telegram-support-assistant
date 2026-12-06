@@ -70,8 +70,10 @@ class RateLimiter:
         starts a new cooldown.
         """
         now = time.monotonic()
-        last = self._last_seen.get(user_id, 0.0)
-        if now - last < self.cooldown:
+        last = self._last_seen.get(user_id)
+        # A user never seen before is never limited, even when the monotonic
+        # clock is still small (a freshly booted host).
+        if last is not None and now - last < self.cooldown:
             return True
         self._last_seen[user_id] = now
         return False
