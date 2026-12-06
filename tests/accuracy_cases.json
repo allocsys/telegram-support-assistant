@@ -1,0 +1,170 @@
+[
+ {
+  "question": "What time do you open on weekdays?",
+  "expect": "Monday to Friday from 9am to 6pm"
+ },
+ {
+  "question": "Are you open on Saturday?",
+  "expect": "Saturday from 10am to 2pm"
+ },
+ {
+  "question": "Is anyone there on Sundays?",
+  "expect": "closed on Sundays"
+ },
+ {
+  "question": "Do you work on bank holidays?",
+  "expect": "closed on public holidays. We reopen"
+ },
+ {
+  "question": "Where is your office?",
+  "expect": "12 Example Street"
+ },
+ {
+  "question": "Is there parking near you?",
+  "expect": "Street parking is available"
+ },
+ {
+  "question": "Can wheelchair users get in?",
+  "expect": "entrance is step-free"
+ },
+ {
+  "question": "How can I make an appointment?",
+  "expect": "preferred day and time"
+ },
+ {
+  "question": "Can I cancel my appointment without paying?",
+  "expect": "free of charge up to 24 hours"
+ },
+ {
+  "question": "What if I cancel less than a day before?",
+  "expect": "half the appointment fee"
+ },
+ {
+  "question": "Is the first consultation free?",
+  "expect": "first consultation is free"
+ },
+ {
+  "question": "What documents do I bring to the first visit?",
+  "expect": "photo ID"
+ },
+ {
+  "question": "What is your return policy?",
+  "expect": "within 14 days of purchase"
+ },
+ {
+  "question": "Can I send an item back?",
+  "expect": "within 14 days of purchase"
+ },
+ {
+  "question": "How many days until I get my refund?",
+  "expect": "within 5 business days"
+ },
+ {
+  "question": "How long is standard delivery?",
+  "expect": "3 to 5 business days"
+ },
+ {
+  "question": "How fast is express shipping?",
+  "expect": "1 to 2 business days"
+ },
+ {
+  "question": "Where can I find my tracking link?",
+  "expect": "tracking link by email"
+ },
+ {
+  "question": "Do you ship internationally?",
+  "expect": "selected countries"
+ },
+ {
+  "question": "Do I pay customs fees abroad?",
+  "expect": "customs fees may apply"
+ },
+ {
+  "question": "Can I pay by bank transfer?",
+  "expect": "bank transfer, and cash"
+ },
+ {
+  "question": "Do you send receipts?",
+  "expect": "receipt is emailed"
+ },
+ {
+  "question": "Can my company get an invoice with a tax number?",
+  "expect": "tax number can be requested"
+ },
+ {
+  "question": "Do students get a discount?",
+  "expect": "10 percent discount for students"
+ },
+ {
+  "question": "I forgot my password",
+  "expect": "Forgot password"
+ },
+ {
+  "question": "Do you sell my personal data?",
+  "expect": "never sell them"
+ },
+ {
+  "question": "How do I contact support?",
+  "expect": "Write to this chat during opening hours"
+ },
+ {
+  "question": "Will you answer me at night?",
+  "expect": "answered on the next business day"
+ },
+ {
+  "question": "How do I file a complaint?",
+  "expect": "word Complaint"
+ },
+ {
+  "question": "How long is the warranty?",
+  "expect": "12-month warranty"
+ },
+ {
+  "question": "My parcel arrived broken, what now?",
+  "expect": "photo of the damage"
+ },
+ {
+  "question": "I never got my confirmation email",
+  "expect": "Check your spam folder first"
+ },
+ {
+  "question": "What is the capital of France?",
+  "expect": null
+ },
+ {
+  "question": "Can you recommend a good pizza place?",
+  "expect": null
+ },
+ {
+  "question": "How do I change a car tyre?",
+  "expect": null
+ },
+ {
+  "question": "What is the price of Bitcoin today?",
+  "expect": null
+ },
+ {
+  "question": "Who won the football match last night?",
+  "expect": null
+ },
+ {
+  "question": "Explain quantum computing to me",
+  "expect": null
+ },
+ {
+  "question": "Do you sell electric scooters?",
+  "expect": null
+ },
+ {
+  "question": "Can you help me with my tax return?",
+  "expect": null
+ },
+ {
+  "question": "What is the weather like tomorrow?",
+  "expect": null
+ },
+ {
+  "question": "Write me a poem about the sea",
+  "expect": null
+ }
+]
