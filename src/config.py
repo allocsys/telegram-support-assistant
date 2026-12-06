@@ -205,6 +205,11 @@ class Config:
     access_gate: bool = True
     admin_passphrase: str = ""
     invite_hours: int = 24
+    # Live-agent handoff (see src/handoff.py): the staff group or channel chat id
+    # (STAFF_CHAT_ID, usually negative); 0 = handoff off. The escalation log holds
+    # the transcript of every handed-off chat.
+    staff_chat_id: int = 0
+    escalation_log: str = "data/escalations.log"
 
 
 def _parse_provider(raw: str) -> str:
@@ -322,4 +327,6 @@ def load_config(env: dict | None = None) -> Config:
         access_gate=(env.get("ACCESS_GATE") or "on").strip().lower() not in ("off", "0", "false", "no"),
         admin_passphrase=(env.get("ADMIN_PASSPHRASE") or "").strip(),
         invite_hours=_invite_hours(env.get("INVITE_HOURS")),
+        staff_chat_id=_parse_int((env.get("STAFF_CHAT_ID") or "").strip(), "STAFF_CHAT_ID", 0),
+        escalation_log=(env.get("ESCALATION_LOG") or "data/escalations.log").strip(),
     )
