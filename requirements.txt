@@ -1,4 +1,4 @@
-python-telegram-bot>=22.8,<23
+python-telegram-bot[webhooks]>=22.8,<23
 langchain-core>=1.8.5,<2
 langchain-openai>=1.8.5,<2
 openai>=1,<3
