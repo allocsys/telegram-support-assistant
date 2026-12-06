@@ -64,6 +64,7 @@ from src.commands import (
     strip_mention,
 )
 from src.config import DEFAULT_GROUP_MODE, GROUP_MODES, Config, load_config
+from src.handoff import HandoffStore, format_escalation_stats, get_escalation_stats, log_escalation, staff_header
 from src.docstore import (
     MAX_UPLOAD_BYTES,
     DocStoreError,
@@ -151,7 +152,7 @@ _REPO_ROOT = Path(__file__).resolve().parent
 
 def _resolve_paths(config: Config) -> None:
     """Resolve relative paths against the repo root, not the working dir."""
-    for attr in ("docs_dir", "questions_log", "unanswered_log", "feedback_log", "chroma_dir"):
+    for attr in ("docs_dir", "questions_log", "unanswered_log", "feedback_log", "escalation_log", "chroma_dir"):
         value = getattr(config, attr)
         if value and not Path(value).is_absolute():
             setattr(config, attr, str(_REPO_ROOT / value))
@@ -419,11 +420,21 @@ async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_admin(config.admin_ids, user_id):
         await _safe_reply(update, "Only admins can see stats.")
         return
+    await _safe_reply(update, _stats_text(config))
+
+
+def _stats_text(config: Config) -> str:
+    """The /stats text: question counts, plus the live-agent line when handoff is on."""
     try:
         text = format_stats(get_stats(config.questions_log, config.unanswered_log, config.feedback_log))
     except Exception as exc:
-        text = f"Could not read stats: {exc}"
-    await _safe_reply(update, text)
+        return f"Could not read stats: {exc}"
+    if config.staff_chat_id:
+        try:
+            text += "\n" + format_escalation_stats(get_escalation_stats(config.escalation_log))
+        except Exception as exc:
+            log.warning("could not read escalation stats: %s", exc)
+    return text
 
 
 GROUP_MODE_TEXT = {
@@ -501,6 +512,7 @@ async def _answer_and_send(
     chat_id=None,
     memory=None,
     quiet: bool = False,
+    handoff: HandoffStore | None = None,
 ) -> None:
     """Shared by typed questions and button taps: answer, send (with 👍/👎
     buttons on real answers), log. Never raises. A follow-up question is
@@ -537,12 +549,17 @@ async def _answer_and_send(
         if quiet and result.mode == "fallback":
             delivered = True  # nothing to send; logged as unanswered below
             return
-        await send_reply(
-            message,
-            result.text,
-            None if result.mode == "fallback" else _markup(feedback_buttons()),
-        )
+        if result.mode != "fallback":
+            markup = _markup(feedback_buttons())
+        elif handoff is not None and config.staff_chat_id and message.chat.type == "private":
+            markup = _markup([[(HANDOFF_BUTTON, "ho:ask")]])  # the documents had no answer: offer a person
+        else:
+            markup = None
+        await send_reply(message, result.text, markup)
         delivered = True
+        if handoff is not None and message.chat.type == "private":
+            handoff.record(message.chat.id, "user", question)
+            handoff.record(message.chat.id, "bot", result.text)
         # A fallback reply is not an answer: remembering it would make the
         # next question look like a follow-up to something never answered.
         if memory is not None and result.mode != "fallback":
@@ -592,6 +609,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     message = update.effective_message
     if message is None or not message.text:
         return
+    handoff = context.application.bot_data.get("handoff")
+    if handoff is not None and config.staff_chat_id and message.chat.type == "private":
+        session = handoff.get(message.chat.id)
+        if session is not None:  # a person is on this chat: the bot stays out of it
+            await _relay_to_staff(context, session, message)
+            return
     bot_username = context.bot.username if context.bot else None
     is_reply = bool(
         message.reply_to_message
@@ -641,6 +664,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         chat_id=message.chat.id,
         memory=context.application.bot_data.get("memory"),
         quiet=open_message,
+        handoff=handoff,
     )
 
 
@@ -765,6 +789,13 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         except Exception as exc:
             log.warning("answerCallbackQuery failed: %s", exc)
 
+    if query.data == HANDOFF_CALLBACK:
+        await ack()
+        message = query.message
+        if message is not None and getattr(message.chat, "type", "") == "private":
+            text = await _start_handoff(context, message.chat.id, update.effective_user, "unanswered")
+            await _safe_reply(update, text)
+        return
     if parsed is None:
         await ack()
         return
@@ -869,10 +900,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 _invalidate_screens(context)
                 text = f"Documents reloaded: {count} chunks indexed."
         elif action == "stats":
-            try:
-                text = format_stats(get_stats(config.questions_log, config.unanswered_log, config.feedback_log))
-            except Exception as exc:
-                text = f"Could not read stats: {exc}"
+            text = _stats_text(config)
         elif action == "docs":
             text = _docs_text(config)
         elif action == "groupmode":
@@ -930,7 +958,7 @@ async def _wipe_logs(context: ContextTypes.DEFAULT_TYPE) -> str:
     """Delete the monthly log files on disk and their stored copies."""
     config, _, _, _ = _bot_data(context)
     persistence = context.application.bot_data.get("persistence")
-    bases = [b for b in (config.questions_log, config.unanswered_log, config.feedback_log) if b]
+    bases = [b for b in (config.questions_log, config.unanswered_log, config.feedback_log, config.escalation_log) if b]
     removed = await asyncio.to_thread(delete_log_files, bases)
     if persistence is None:
         return f"deleted ({removed} on disk)"
@@ -1010,6 +1038,176 @@ async def _on_delete(update: Update, query, context: ContextTypes.DEFAULT_TYPE, 
             log.warning("delete %s failed: %s", target, exc)
             results.append(f"{label}: failed ({exc})")
     await _show_screen(update, query, "Deletion results:\n\n" + "\n".join(results), back_rows("menu:admin"))
+
+
+HANDOFF_CALLBACK = "ho:ask"
+HANDOFF_BUTTON = "🙋 Talk to a person"
+HANDOFF_OFF_TEXT = "Live agents are not set up for this bot."
+HANDOFF_OPENED_TEXT = "🙋 I have passed this to our team. They will reply here. Send /endchat to go back to the bot."
+HANDOFF_ALREADY_TEXT = "You are already connected to our team. Just type your message. /endchat goes back to the bot."
+HANDOFF_DOWN_TEXT = "I could not reach our team right now. Please try again in a moment."
+HANDOFF_ENDED_TEXT = "The chat with our team has ended. Ask me anything else."
+HANDOFF_NONE_TEXT = "You are not chatting with our team."
+HANDOFF_PRIVATE_TEXT = "Send /human in a private chat with me."
+
+
+def _handoff_ready(context: ContextTypes.DEFAULT_TYPE):
+    """(config, store) when live-agent handoff is on, else None."""
+    config = context.application.bot_data["config"]
+    store = context.application.bot_data.get("handoff")
+    if store is None or not config.staff_chat_id:
+        return None
+    return config, store
+
+
+async def _start_handoff(context: ContextTypes.DEFAULT_TYPE, chat_id: int, user, reason: str) -> str:
+    """Open a live-agent chat: post the recent conversation in the staff chat
+    (in a new topic when it has topics) and log it. Returns the text for the customer."""
+    ready = _handoff_ready(context)
+    if ready is None:
+        return HANDOFF_OFF_TEXT
+    config, store = ready
+    name = (name_of(user.first_name, user.last_name, user.username) if user else "") or "Customer"
+    session, created = store.open(chat_id, user.id if user else None, name, reason)
+    if not created:
+        return HANDOFF_ALREADY_TEXT
+    turns = store.transcript(chat_id)
+    try:
+        thread_id = None
+        chat = await context.bot.get_chat(config.staff_chat_id)
+        if getattr(chat, "is_forum", False):
+            topic = await context.bot.create_forum_topic(config.staff_chat_id, name[:100])
+            thread_id = topic.message_thread_id
+        sent = await context.bot.send_message(
+            config.staff_chat_id, staff_header(session, turns), message_thread_id=thread_id
+        )
+    except Exception as exc:
+        log.warning("handoff: could not post to the staff chat: %s", exc)
+        store.close(chat_id)
+        return HANDOFF_DOWN_TEXT
+    store.attach(chat_id, thread_id, sent.message_id)
+    log_escalation(config.escalation_log, "opened", session, turns)
+    return HANDOFF_OPENED_TEXT
+
+
+async def _relay_to_staff(context: ContextTypes.DEFAULT_TYPE, session, message) -> None:
+    """A customer message during a live chat goes to the staff chat."""
+    ready = _handoff_ready(context)
+    if ready is None:
+        return
+    config, store = ready
+    store.record(session.chat_id, "user", message.text)
+    try:
+        sent = await context.bot.send_message(
+            config.staff_chat_id,
+            f"{session.name}: {message.text}"[:4096],
+            message_thread_id=session.thread_id,
+            reply_to_message_id=None if session.thread_id else session.header_id,
+        )
+    except Exception as exc:
+        log.warning("handoff: could not relay a message to the staff chat: %s", exc)
+        await _safe_reply(Update(0, message=message), HANDOFF_DOWN_TEXT) if False else None
+        try:
+            await message.reply_text(HANDOFF_DOWN_TEXT)
+        except Exception:
+            pass
+        return
+    store.track(session.chat_id, sent.message_id)
+
+
+def _close_session(context: ContextTypes.DEFAULT_TYPE, chat_id: int, by: str):
+    """Close a live chat and write the closing record. Returns the session, or None."""
+    ready = _handoff_ready(context)
+    if ready is None:
+        return None
+    config, store = ready
+    session = store.get(chat_id)
+    if session is None:
+        return None
+    turns = store.transcript(chat_id)
+    store.close(chat_id)
+    log_escalation(config.escalation_log, "closed", session, turns, closed_by=by)
+    return session
+
+
+async def human_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/human (private chat): hand the chat over to a person."""
+    chat = update.effective_chat
+    if chat is None or chat.type != "private":
+        await _safe_reply(update, HANDOFF_PRIVATE_TEXT)
+        return
+    await _safe_reply(update, await _start_handoff(context, chat.id, update.effective_user, "requested"))
+
+
+async def endchat_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/endchat (customer): leave the live chat and go back to the bot."""
+    chat = update.effective_chat
+    if chat is None or _handoff_ready(context) is None:
+        await _safe_reply(update, HANDOFF_NONE_TEXT)
+        return
+    session = _close_session(context, chat.id, "customer")
+    if session is None:
+        await _safe_reply(update, HANDOFF_NONE_TEXT)
+        return
+    await _safe_reply(update, HANDOFF_ENDED_TEXT)
+    config = context.application.bot_data["config"]
+    try:
+        await context.bot.send_message(
+            config.staff_chat_id,
+            f"{session.name} ended the chat.",
+            message_thread_id=session.thread_id,
+            reply_to_message_id=None if session.thread_id else session.header_id,
+        )
+    except Exception as exc:
+        log.warning("handoff: could not tell the staff chat the customer left: %s", exc)
+
+
+def _staff_session(context: ContextTypes.DEFAULT_TYPE, message):
+    """The live chat a staff-chat message belongs to: its topic, else the message it replies to."""
+    ready = _handoff_ready(context)
+    if ready is None:
+        return None
+    _, store = ready
+    thread_id = message.message_thread_id if getattr(message, "is_topic_message", False) else None
+    reply = getattr(message, "reply_to_message", None)
+    return store.find(thread_id=thread_id, reply_to=reply.message_id if reply is not None else None)
+
+
+async def on_staff_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """An agent's message in the staff chat goes to the customer of that topic (or of the message replied to)."""
+    message = update.effective_message
+    if message is None or not message.text:
+        return
+    if message.from_user is not None and message.from_user.is_bot:
+        return
+    session = _staff_session(context, message)
+    if session is None:
+        return
+    _, store = _handoff_ready(context)
+    try:
+        await context.bot.send_message(session.chat_id, message.text)
+    except Exception as exc:
+        log.warning("handoff: could not deliver an agent message: %s", exc)
+        await _safe_reply(update, "Could not deliver that message (the customer may have blocked the bot).")
+        return
+    store.record(session.chat_id, "agent", message.text)
+
+
+async def done_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/done (staff chat): end the live chat of this topic (or of the message replied to); the customer goes back to the bot."""
+    message = update.effective_message
+    if message is None:
+        return
+    session = _staff_session(context, message)
+    if session is None:
+        await _safe_reply(update, "Use /done inside a customer's topic, or reply to one of their messages.")
+        return
+    _close_session(context, session.chat_id, "agent")
+    try:
+        await context.bot.send_message(session.chat_id, HANDOFF_ENDED_TEXT)
+    except Exception as exc:
+        log.warning("handoff: could not tell the customer the chat ended: %s", exc)
+    await _safe_reply(update, f"Chat with {session.name} closed. They are back with the bot.")
 
 
 async def on_non_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1287,6 +1485,8 @@ def create_application(config: Config, faq_bot: FAQBot, access: Access | None = 
     # into a storm of paid embedding calls.
     app.bot_data["inline_throttle"] = {}
     app.bot_data["docs_lock"] = asyncio.Lock()
+    # Live-agent chats and short transcripts (in memory only).
+    app.bot_data["handoff"] = HandoffStore()
     # Rendered menu screens (home, help, question pages, admin), rebuilt when the documents change.
     app.bot_data["screens"] = ScreenCache()
     # Owner-only access management (others get no reply).
@@ -1306,6 +1506,13 @@ def create_application(config: Config, faq_bot: FAQBot, access: Access | None = 
     app.add_handler(CommandHandler("groupmode", groupmode_command))
     app.add_handler(CommandHandler("docs", docs_command))
     app.add_handler(CommandHandler("deldoc", deldoc_command))
+    # Live-agent handoff: customers use /human and /endchat in private; agents answer in the staff chat.
+    app.add_handler(CommandHandler("human", human_command))
+    app.add_handler(CommandHandler("endchat", endchat_command, filters=filters.ChatType.PRIVATE))
+    if config.staff_chat_id:
+        staff = filters.Chat(config.staff_chat_id)
+        app.add_handler(CommandHandler("done", done_command, filters=staff))
+        app.add_handler(MessageHandler(staff & filters.TEXT & ~filters.COMMAND, on_staff_message))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(InlineQueryHandler(on_inline_query))
@@ -1532,7 +1739,9 @@ def _setup_persistence(config: Config):
     and route log writes to the store. None when persistence is off."""
     persistence = build_persistence(
         config,
-        log_files=lambda: current_log_files(config.questions_log, config.unanswered_log, config.feedback_log),
+        log_files=lambda: current_log_files(
+            config.questions_log, config.unanswered_log, config.feedback_log, config.escalation_log
+        ),
     )
     if persistence is None:
         log.info("Persistence off: documents and logs live on this disk only (lost on redeploy if it is ephemeral).")
