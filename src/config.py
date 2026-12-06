@@ -13,6 +13,8 @@ import os
 import re
 from dataclasses import dataclass, field
 
+from src.orders import DEFAULT_TIMEOUT as ORDER_TIMEOUT_DEFAULT, build_adapter
+
 
 def _invite_hours(raw) -> int:
     """INVITE_HOURS: how long a single-use invite code works, 1-720 hours (default 24)."""
@@ -210,6 +212,13 @@ class Config:
     # the transcript of every handed-off chat.
     staff_chat_id: int = 0
     escalation_log: str = "data/escalations.log"
+    # Order status lookup (see src/orders.py): ORDER_SOURCE is a .json/.csv file or an
+    # http(s) URL with {id}; empty = off. Lookups are limited per person.
+    order_source: str = ""
+    order_api_token: str = ""
+    order_timeout: float = ORDER_TIMEOUT_DEFAULT
+    order_rate_seconds: float = 3.0
+    order_daily_limit: int = 20
 
 
 def _parse_provider(raw: str) -> str:
@@ -290,6 +299,15 @@ def load_config(env: dict | None = None) -> Config:
     )
     if not 0.5 <= semantic_threshold <= 1:
         raise ValueError(f"SEMANTIC_CACHE_THRESHOLD must be between 0.5 and 1, got {semantic_threshold}")
+    order_source = (env.get("ORDER_SOURCE") or "").strip()
+    order_api_token = (env.get("ORDER_API_TOKEN") or "").strip()
+    order_timeout = _parse_float((env.get("ORDER_TIMEOUT") or "").strip(), "ORDER_TIMEOUT", ORDER_TIMEOUT_DEFAULT)
+    if not 0.5 <= order_timeout <= 10:
+        raise ValueError(f"ORDER_TIMEOUT must be between 0.5 and 10 seconds, got {order_timeout}")
+    order_daily_limit = _parse_int((env.get("ORDER_DAILY_LIMIT") or "").strip(), "ORDER_DAILY_LIMIT", 20)
+    if order_daily_limit < 1:
+        raise ValueError(f"ORDER_DAILY_LIMIT must be at least 1, got {order_daily_limit}")
+    build_adapter(order_source, order_api_token, order_timeout)  # a bad ORDER_SOURCE fails here, at start-up
     return Config(
         bot_token=token,
         openai_api_key=(env.get("OPENAI_API_KEY") or "").strip(),
@@ -329,4 +347,8 @@ def load_config(env: dict | None = None) -> Config:
         invite_hours=_invite_hours(env.get("INVITE_HOURS")),
         staff_chat_id=_parse_int((env.get("STAFF_CHAT_ID") or "").strip(), "STAFF_CHAT_ID", 0),
         escalation_log=(env.get("ESCALATION_LOG") or "data/escalations.log").strip(),
+        order_source=order_source,
+        order_api_token=order_api_token,
+        order_timeout=order_timeout,
+        order_daily_limit=order_daily_limit,
     )

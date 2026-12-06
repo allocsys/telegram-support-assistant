@@ -1,0 +1,6 @@
+{
+  "ORD-1001": {"status": "Shipped", "eta": "2026-12-09", "carrier": "BlueDart", "tracking": "BD123456789"},
+  "ORD-1002": {"status": "Processing", "eta": "2026-12-12"},
+  "ORD-1003": {"status": "Delivered", "delivered": "2026-12-03"},
+  "ORD-1004": {"status": "Cancelled"}
+}

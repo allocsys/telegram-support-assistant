@@ -64,6 +64,7 @@ from src.commands import (
     strip_mention,
 )
 from src.config import DEFAULT_GROUP_MODE, GROUP_MODES, Config, load_config
+from src.orders import OrderLookupError, build_adapter, find_order_number, format_order, mask_order_number
 from src.handoff import HandoffStore, format_escalation_stats, get_escalation_stats, log_escalation, staff_header
 from src.docstore import (
     MAX_UPLOAD_BYTES,
@@ -156,6 +157,9 @@ def _resolve_paths(config: Config) -> None:
         value = getattr(config, attr)
         if value and not Path(value).is_absolute():
             setattr(config, attr, str(_REPO_ROOT / value))
+    source = config.order_source
+    if source and "://" not in source and not Path(source).is_absolute():
+        config.order_source = str(_REPO_ROOT / source)
 
 
 def _bot_data(context: ContextTypes.DEFAULT_TYPE) -> tuple[Config, FAQBot, RateLimiter, DailyCap]:
@@ -655,6 +659,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if len(question) > MAX_QUESTION_CHARS:
         await _safe_reply(update, "Please keep your question under 2000 characters.")
         return
+    order_id = find_order_number(question) if context.application.bot_data.get("orders") is not None else None
+    if order_id is not None and not open_message:
+        await _answer_order(context, message, config, question, order_id, user_id, handoff)
+        return
     await _answer_and_send(
         message,
         config,
@@ -1038,6 +1046,73 @@ async def _on_delete(update: Update, query, context: ContextTypes.DEFAULT_TYPE, 
             log.warning("delete %s failed: %s", target, exc)
             results.append(f"{label}: failed ({exc})")
     await _show_screen(update, query, "Deletion results:\n\n" + "\n".join(results), back_rows("menu:admin"))
+
+
+ORDER_PRIVATE_TEXT = "For your privacy, send me your order number in a private chat."
+ORDER_TOO_FAST_TEXT = "One moment — please wait a few seconds between order checks."
+ORDER_NOT_FOUND_TEXT = "I could not find order {order}. Please check the number and try again."
+ORDER_DOWN_TEXT = "I cannot check orders right now. Please try again in a few minutes."
+
+
+async def _answer_order(context, message, config: Config, question: str, order_id: str, user_id, handoff) -> None:
+    """Order status for a typed order number: private chats only, limited per person,
+    answered from the order source within ORDER_TIMEOUT. Never raises. The question is logged
+    with the number hidden."""
+    adapter = context.application.bot_data["orders"]
+    if message.chat.type != "private":
+        await _safe_reply_message(message, ORDER_PRIVATE_TEXT)
+        return
+    limiter = context.application.bot_data["order_limiter"]
+    cap = context.application.bot_data["order_cap"]
+    if user_id is not None and limiter.is_limited(user_id):
+        await _safe_reply_message(message, ORDER_TOO_FAST_TEXT)
+        return
+    if user_id is not None and cap.check(user_id):
+        await _safe_reply_message(message, f"You have reached today's limit of {cap.limit} order checks — please try again tomorrow.")
+        return
+    markup = None
+    mode = "order"
+    try:
+        info = await asyncio.to_thread(adapter.lookup, order_id)
+    except OrderLookupError as exc:
+        log.warning("order lookup failed: %s", exc)
+        text, mode = ORDER_DOWN_TEXT, "failed"
+    except Exception as exc:  # a broken adapter must not take the bot down
+        log.exception("order lookup crashed: %s", exc)
+        text, mode = ORDER_DOWN_TEXT, "failed"
+    else:
+        if info is None:
+            text, mode = ORDER_NOT_FOUND_TEXT.format(order=order_id), "fallback"
+        else:
+            text = format_order(info)
+    if mode != "order" and config.staff_chat_id and handoff is not None:
+        markup = _markup([[(HANDOFF_BUTTON, HANDOFF_CALLBACK)]])
+    delivered = False
+    try:
+        await send_reply(message, text, markup)
+        delivered = True
+        if handoff is not None:
+            handoff.record(message.chat.id, "user", mask_order_number(question, order_id))
+            handoff.record(message.chat.id, "bot", text)
+    except Exception as exc:
+        log.warning("order reply failed: %s", exc)
+    finally:
+        log_question(
+            questions_log=config.questions_log,
+            unanswered_log=config.unanswered_log,
+            question=mask_order_number(question, order_id),
+            mode=mode,
+            delivered=delivered,
+            best_source="orders",
+        )
+
+
+async def _safe_reply_message(message, text: str) -> None:
+    """Reply to a message and never raise (a blocked user must not cause an error)."""
+    try:
+        await message.reply_text(text)
+    except Exception as exc:
+        log.warning("reply failed: %s", exc)
 
 
 HANDOFF_CALLBACK = "ho:ask"
@@ -1486,6 +1561,10 @@ def create_application(config: Config, faq_bot: FAQBot, access: Access | None = 
     app.bot_data["docs_lock"] = asyncio.Lock()
     # Live-agent chats and short transcripts (in memory only).
     app.bot_data["handoff"] = HandoffStore()
+    # Order status lookup (None when ORDER_SOURCE is empty) and its per-person limits.
+    app.bot_data["orders"] = build_adapter(config.order_source, config.order_api_token, config.order_timeout)
+    app.bot_data["order_limiter"] = RateLimiter(config.order_rate_seconds)
+    app.bot_data["order_cap"] = DailyCap(config.order_daily_limit)
     # Rendered menu screens (home, help, question pages, admin), rebuilt when the documents change.
     app.bot_data["screens"] = ScreenCache()
     # Owner-only access management (others get no reply).
