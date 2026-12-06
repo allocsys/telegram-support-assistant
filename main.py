@@ -37,6 +37,7 @@ from telegram.ext import (
 
 from src.access import Access, AccessBackend, is_owner, name_of
 from src.access_flow import handle as access_screen
+from src.adminlog import export_csv, format_log, recent_chats, recent_questions
 from src.analytics import current_log_files, get_stats, log_feedback, log_question, set_append_hook
 from src.bot_menu import setup_bot_menu
 from src.buttons import (
@@ -425,6 +426,35 @@ async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _safe_reply(update, "Only admins can see stats.")
         return
     await _safe_reply(update, _stats_text(config))
+
+
+async def log_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/log (admins): recent questions and live-agent chats. /log export sends this month as a CSV file."""
+    config, _, _, _ = _bot_data(context)
+    user_id = update.effective_user.id if update.effective_user else None
+    if not is_admin(config.admin_ids, user_id):
+        await _safe_reply(update, "Only admins can see the log.")
+        return
+    message = update.effective_message
+    if message is not None and context.args and context.args[0].lower() == "export":
+        try:
+            data = await asyncio.to_thread(export_csv, config.questions_log, config.escalation_log)
+            name = f"chat-log-{time.strftime('%Y-%m', time.gmtime())}.csv"
+            await message.reply_document(document=data, filename=name)
+        except Exception as exc:
+            log.warning("log export failed: %s", exc)
+            await _safe_reply(update, "Could not export the log right now.")
+        return
+    await _safe_reply(update, await asyncio.to_thread(_log_text, config))
+
+
+def _log_text(config: Config) -> str:
+    """The /log text: latest questions, plus the live-agent chats when handoff is on."""
+    try:
+        chats = recent_chats(config.escalation_log) if config.staff_chat_id else None
+        return format_log(recent_questions(config.questions_log), chats)
+    except Exception as exc:
+        return f"Could not read the log: {exc}"
 
 
 def _stats_text(config: Config) -> str:
@@ -911,6 +941,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             text = _stats_text(config)
         elif action == "docs":
             text = _docs_text(config)
+        elif action == "log":
+            text = _log_text(config)
         elif action == "groupmode":
             text = _group_mode_prompt(config)
             await _show_screen(update, query, text, group_mode_buttons(config.group_mode))
@@ -1581,6 +1613,7 @@ def create_application(config: Config, faq_bot: FAQBot, access: Access | None = 
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("reload", reload))
     app.add_handler(CommandHandler("stats", stats))
+    app.add_handler(CommandHandler("log", log_command))
     app.add_handler(CommandHandler("groupmode", groupmode_command))
     app.add_handler(CommandHandler("docs", docs_command))
     app.add_handler(CommandHandler("deldoc", deldoc_command))

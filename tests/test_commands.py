@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 
 from src.commands import (
@@ -44,6 +45,13 @@ class TestCommands(unittest.TestCase):
         self.assertFalse(limiter.is_limited(1))
         self.assertTrue(limiter.is_limited(1))
         self.assertFalse(limiter.is_limited(2))
+
+    def test_rate_limiter_first_call_passes_on_a_freshly_booted_host(self):
+        # time.monotonic() can be below the cooldown right after boot.
+        with mock.patch("src.commands.time.monotonic", return_value=3.0):
+            limiter = RateLimiter(cooldown_seconds=60.0)
+            self.assertFalse(limiter.is_limited(1))
+            self.assertTrue(limiter.is_limited(1))
 
     def test_daily_cap(self):
         cap = DailyCap(limit=2)

@@ -35,7 +35,7 @@ class TestButtons(unittest.TestCase):
 
     def test_admin_submenu_has_the_admin_actions_and_a_way_back(self):
         d = data(admin_menu())
-        for want in ("admin:reload", "admin:stats", "admin:docs", "admin:upload", "admin:groupmode", "menu:home"):
+        for want in ("admin:reload", "admin:stats", "admin:docs", "admin:upload", "admin:groupmode", "admin:log", "menu:home"):
             self.assertIn(want, d)
 
     def test_group_mode_picker_ticks_the_current_mode(self):
