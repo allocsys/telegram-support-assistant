@@ -76,10 +76,12 @@ def customer_message(text, user_id=7):
     return msg
 
 
-class Upd(FakeUpdate):
-    def __init__(self, message):
-        super().__init__(message)
-        self.effective_chat = message.chat
+if TELEGRAM:
+
+    class Upd(FakeUpdate):
+        def __init__(self, message):
+            super().__init__(message)
+            self.effective_chat = message.chat
 
 
 @unittest.skipUnless(TELEGRAM, "python-telegram-bot not installed")
