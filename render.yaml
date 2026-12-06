@@ -1,29 +1,36 @@
-services:
-  - type: worker
-    name: telegram-support-assistant
-    runtime: python
-    plan: starter
-    buildCommand: pip install -r requirements.txt
-    startCommand: python main.py
-    envVars:
-      # Render environment group "Projectenvs": ADMIN_IDS, DATABASE_URL and
-      # GEMINI_API_KEYS are shared with the other bots through it.
-      - fromGroup: Projectenvs
-      - key: PYTHON_VERSION
-        value: 3.12.8
-      # This bot's own token from @BotFather (enter it in the Render dashboard).
-      - key: BOT_TOKEN
-        sync: false
-      # DATABASE_URL (from the group) is shared with the other bots, so this
-      # bot MUST use its own namespace or it would read and write their
-      # documents, settings, access grants and logs.
-      - key: PERSIST_NAMESPACE
-        value: telegram-support-assistant
-      # Mock demo documents and orders ship in the repo (demo/). Real client
-      # documents go in data/ (gitignored) on a real deployment.
-      - key: DOCS_DIR
-        value: demo
-      - key: ORDER_SOURCE
-        value: demo/orders.json
-      # Live-agent handoff stays off until a staff group is chosen: add
-      # STAFF_CHAT_ID in the dashboard to turn it on.
+# The service lives in the same project and environment as the other bots, so
+# it can link the shared "Projectenvs" environment group (Render only allows a
+# link from inside the group's own environment).
+projects:
+  - name: Freelance projects
+    environments:
+      - name: Production
+        services:
+          - type: worker
+            name: telegram-support-assistant
+            runtime: python
+            plan: starter
+            buildCommand: pip install -r requirements.txt
+            startCommand: python main.py
+            envVars:
+              # Render environment group "Projectenvs": ADMIN_IDS, DATABASE_URL
+              # and GEMINI_API_KEYS are shared with the other bots through it.
+              - fromGroup: Projectenvs
+              - key: PYTHON_VERSION
+                value: 3.12.8
+              # This bot's own token from @BotFather (set in the Render dashboard).
+              - key: BOT_TOKEN
+                sync: false
+              # DATABASE_URL (from the group) is shared with the other bots, so
+              # this bot MUST use its own namespace or it would read and write
+              # their documents, settings, access grants and logs.
+              - key: PERSIST_NAMESPACE
+                value: telegram-support-assistant
+              # Mock demo documents and orders ship in the repo (demo/). Real
+              # client documents go in data/ (gitignored) on a real deployment.
+              - key: DOCS_DIR
+                value: demo
+              - key: ORDER_SOURCE
+                value: demo/orders.json
+              # Live-agent handoff stays off until a staff group is chosen: add
+              # STAFF_CHAT_ID in the dashboard to turn it on.
