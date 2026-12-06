@@ -1,19 +1,23 @@
-# Telegram Docs RAG Bot
+# Telegram Support Assistant
 
-Telegram chatbot that answers customer questions from the client's own
-documents (PDFs/guides) — and says "I don't know" when the answer genuinely
-isn't there. No human hand-off, no tickets, plain text only.
+Telegram support chatbot for a business. It answers customer questions from
+the business's own documents (PDF, Word, Markdown, text) and says "I don't
+know" when the answer genuinely isn't there. A customer can look up an order
+by its number, or ask for a person: the chat is handed to your staff with the
+recent conversation, and the bot relays messages both ways. Admins get stats,
+a chat log and a CSV export. Self-hosted, Python.
 
 ## Design overview
 
 | Requirement | Where it lives |
 |---|---|
-| Answers only from supplied PDFs/guides | `src/corpus.py` loads .md/.txt/.docx/.pdf from `DOCS_DIR`; `src/answer.py` grounds every reply in the retrieved chunks |
-| "I don't know" when not in the docs | `UNKNOWN_REPLY` returned verbatim when nothing matches or the LLM says the excerpts don't contain it (`src/answer.py`, `src/rag.py`) |
-| No hand-off, no tickets | No hand-off code exists — the bot only ever answers or says it doesn't know |
-| Replace/add files without rewriting code | Admins send a PDF/Word/Markdown/text file to the bot in a private chat (or drop files into `data/` and run `/reload`) — the index rebuilds; nothing is hard-coded |
-| Instant replies (caching / vector store) | In-memory answer cache (`src/cache.py`, 1h TTL) + persistent vector index (JSON file, no database) rebuilt only when the docs change (`src/vectorstore.py`) |
-| Python + python-telegram-bot + LangChain | `main.py` (python-telegram-bot v22), `src/answer.py` (LangChain ChatOpenAI), `src/vectorstore.py` (LangChain Chroma) |
+| LLM answers from the FAQ / knowledge base, nothing else | `src/corpus.py` loads the documents; `src/answer.py` grounds every reply in the retrieved excerpts and returns `UNKNOWN_REPLY` when they do not contain the answer |
+| Add or replace PDF / Word files without code changes | Admins send a `.pdf`, `.docx`, `.md` or `.txt` file to the bot (or drop files into `data/` and run `/reload`); the index rebuilds (`src/docstore.py`) |
+| Order status by the number the customer types, under 3 s | `src/orders.py`: JSON / CSV file or your own REST API, 2.5 s timeout, only status, dates, carrier and tracking are shown |
+| Live-agent handoff with transcript | `src/handoff.py` + `main.py`: staff chat topic per customer, recent conversation posted first, relay both ways, `/done` and `/endchat` |
+| Basic admin log: FAQs, chats, escalations | `/stats`, `/log`, `/log export` (`src/analytics.py`, `src/adminlog.py`); escalation transcripts in `ESCALATION_LOG` |
+| Self-hosted Python, setup guide, commented code | This README ("Setup guide"), `deploy/` for a systemd VPS install; modules are small and documented at the top |
+| Instant replies | In-memory answer cache + persistent vector index rebuilt only when the documents change |
 | Plain text only | All replies are plain text; long replies are split at Telegram's 4096-char limit (`src/sender.py`) |
 
 ## What it does
@@ -121,20 +125,57 @@ isn't there. No human hand-off, no tickets, plain text only.
   no follow-up memory and no 👍/👎 buttons, and everyone in that chat can
   read it. Turn it on in @BotFather (Bot Settings, Guest Chat Mode).
 
-## Setup
+## Live-agent handoff
+
+A customer can tap **🙋 Talk to a person** (shown under "I don't know" replies) or send `/human`. The bot then:
+
+1. opens a topic for that customer in the staff chat and posts the recent conversation (up to 30 turns) there;
+2. relays the customer's messages to staff and staff replies back, until an agent sends `/done` in the topic or the customer sends `/endchat`;
+3. writes the transcript, a reason (`requested`, or `unanswered` when the documents had no answer), the duration and who closed the chat to `ESCALATION_LOG` (the user id is stored as a short hash).
+
+Set it up: create a staff group, add the bot as an admin (turn Topics on for one topic per customer; the bot then needs the Manage Topics right), put the group's chat id in `STAFF_CHAT_ID` (a negative number; get it from @RawDataBot or `getUpdates`). Agents must have access to the bot like any other user, so grant it with `/invite`. With `STAFF_CHAT_ID` empty, handoff is off and the button is not shown. Transcripts are kept in memory only while a chat is active (capped and dropped after 24 h idle); the log keeps what was handed off.
+
+## Order status lookup
+
+A customer who writes an order number ("where is order ORD-1001?") gets its status from your own data. Set `ORDER_SOURCE` to one of:
+
+- a `.json` file: `{"ORD-1001": {"status": "Shipped", "eta": "2026-12-09"}}` (see `demo/orders.json`);
+- a `.csv` file with an `order_id` and a `status` column (carrier, tracking, eta, delivered are optional);
+- an `https://` URL containing `{id}`, e.g. `https://shop.example/api/orders/{id}`; `ORDER_API_TOKEN` is sent as a Bearer token. The API returns JSON with a `status` (or `order_status` / `state`) field, optionally inside an `order` object, plus any of `eta` / `expected_delivery`, `delivered`, `carrier` / `courier`, `tracking` / `tracking_number`; HTTP 404 means an unknown order. If the shop's API uses other field names, put a thin wrapper in front of it.
+
+Only status, dates, carrier and tracking are ever shown, never names, addresses or phone numbers, even if the data has them. Lookups work in private chats only, are limited per person (3 s apart, `ORDER_DAILY_LIMIT` per day, default 20), and the number is masked in the logs. A slow or failing source answers within `ORDER_TIMEOUT` seconds (default 2.5) with a polite "cannot check right now" and a button to reach a person. With `ORDER_SOURCE` empty, order questions are left to the documents.
+
+## Admin log
+
+- `/stats`: this month's answered / unanswered / failed counts, 👍/👎 votes, the most common unanswered questions and (with handoff on) how many live-agent chats were opened and closed.
+- `/log` (or the **📋 Chat log** button in the Admin menu): the latest 10 questions with their status, and the latest 5 live-agent chats with the customer's first message.
+- `/log export`: this month's questions and live-agent chats (with full transcripts) as a CSV file you can open in Excel or Sheets.
+
+Logs rotate monthly and hold no Telegram ids. Unanswered questions also go to `data/unanswered.log`: that is the list of gaps to fill in the documents.
+
+## Accuracy test
+
+`tests/accuracy_cases.json` holds 42 customer-style questions about the demo documents: 32 the documents answer (worded differently from the headings) and 10 they do not (the bot must refuse). A question passes when the bot used the right excerpt, or refused an out-of-scope one.
 
 ```bash
-cp .env.example .env   # fill BOT_TOKEN, OPENAI_API_KEY, ADMIN_IDS
-cp data/faq.example.md data/faq.md   # or drop the client's PDFs/guides into data/
-# The live demo reads the mock documents in demo/ instead (DOCS_DIR=demo)
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-python -m unittest discover -s tests -v   # run the test suite
-python main.py   # .env is loaded automatically
+python -m unittest tests.test_accuracy -v          # keyword path, no key needed: a regression floor (70%)
+DOCS_DIR=demo python scripts/accuracy.py           # the real pipeline with your keys; exits 1 below --target (default 90%)
 ```
 
-Deploy on a small VPS with systemd: see `deploy/ai-telegram-faq-bot.service`
-and `deploy/deploy.sh`.
+Measured here without any API key (keyword search only): 71%. The 90% target is for the LLM + vector path, so run `scripts/accuracy.py` with `OPENAI_API_KEY` or `GEMINI_API_KEYS` set and check the number before promising it to a client. To test the client's own documents, replace the questions and `expect` phrases (a phrase that appears in the right passage) in the JSON file and point `DOCS_DIR` at their folder.
+
+## Setup guide
+
+1. **Create the bot.** In Telegram, talk to @BotFather, send `/newbot`, and keep the token. Find your own numeric user id (for example with @userinfobot): it goes in `ADMIN_IDS`.
+2. **Get the code.** `git clone` this repository on the machine that will run it (Python 3.11 or 3.12).
+3. **Install.** `python -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`
+4. **Configure.** `cp .env.example .env` and fill in at least `BOT_TOKEN` and `ADMIN_IDS`. Add `OPENAI_API_KEY` or `GEMINI_API_KEYS` for LLM answers and meaning-based search; without a key the bot still runs and answers from the best matching passage. Every setting is described in `.env.example` and in "Config" below.
+5. **Add your documents.** Put the PDFs / Word files / Markdown into `data/` (or send them to the bot later as an admin). `demo/` holds mock documents: `DOCS_DIR=demo` to try the bot first.
+6. **Optional features.** Order lookup: set `ORDER_SOURCE`. Live agents: set `STAFF_CHAT_ID`. See the two sections above.
+7. **Check it.** `python -m unittest discover -s tests` and, with a key, `python scripts/accuracy.py`.
+8. **Run it.** `python main.py` (`.env` is loaded automatically). For a server, use the systemd unit in `deploy/ai-telegram-faq-bot.service` and `deploy/deploy.sh`.
+9. **First use.** Send `/start` to the bot from your admin account. With the access gate on (default), other people need an invite code from `/invite` or the 🔑 Access screen; set `ACCESS_GATE=off` for a fully public bot.
+10. **Keep it running.** On a host with an ephemeral disk, turn on durable storage (see "Keeping data across redeploys"). Check `/stats` and `/log` now and then and add documents for the questions it could not answer.
 
 ## Commands
 
@@ -147,6 +188,10 @@ and `deploy/deploy.sh`.
 | `/stats` | admins | Answered / unanswered / failed counts plus the most common unanswered questions |
 | `/docs` | admins | List the documents the bot answers from, with sizes |
 | `/deldoc name` | admins | Delete one document and rebuild the index |
+| `/log` | admins | Latest questions and live-agent chats; `/log export` sends this month as a CSV file |
+| `/human` | customers | Ask for a person (private chat; needs `STAFF_CHAT_ID`) |
+| `/endchat` | customers | Leave the live chat and go back to the bot |
+| `/done` | staff | In the staff chat, end the live chat of this topic |
 | `/groupmode [mention\|questions\|all\|reset]` | admins | Show or change which group messages the bot answers (saved with durable storage) |
 | *(send a file)* | admins | Add or replace a document: `.pdf`, `.docx`, `.md`, `.txt`, private chat only |
 
@@ -179,6 +224,12 @@ Admin commands need your Telegram user id in `ADMIN_IDS`; for everyone else they
 - `LLM_QUEUE_WAIT_MS` — longest wait for a slot, default `25000`
 - `CONCURRENT_UPDATES` — Telegram updates processed at once, default `16`
 - `DOCS_DIR` — default `data/`
+- `STAFF_CHAT_ID` — chat id of the staff group for live-agent handoff; empty = handoff off
+- `ESCALATION_LOG` — default `data/escalations.log`: transcripts of handed-off chats (rotates monthly, user id hashed)
+- `ORDER_SOURCE` — a `.json` / `.csv` file or an `https://...{id}` URL for order lookup; empty = off
+- `ORDER_API_TOKEN` — sent as a Bearer token to an `ORDER_SOURCE` URL
+- `ORDER_TIMEOUT` — seconds to wait for the order source, 0.5-10, default `2.5`
+- `ORDER_DAILY_LIMIT` — order checks per person per day, default `20`
 - `UNKNOWN_REPLY` — default `I'm not sure — that isn't in the documents I have.`
 - `ADMIN_IDS` — comma-separated Telegram user ids of the **owners**: admin commands, document upload and access management. They bypass the gate
 - `OCR_MAX_PAGES` — longest scanned PDF to OCR, in pages, default `30`; `0` turns OCR off
@@ -324,6 +375,11 @@ src/cache.py       # in-memory answer cache (thread-safe)
 src/limiter.py     # LLM concurrency cap + bounded wait queue
 src/working.py     # typing action + "answering shortly" note
 src/analytics.py   # question logs + /stats (corrupt lines skipped)
+src/adminlog.py    # /log view and CSV export
+src/handoff.py     # live-agent handoff: sessions, transcripts, escalation log
+src/orders.py      # order status lookup (JSON / CSV / REST adapters)
+src/evaluate.py    # accuracy scoring for tests/accuracy_cases.json
+scripts/accuracy.py  # run the accuracy set against the real pipeline
 src/access.py      # passphrase gate, invite codes, roles
 src/access_flow.py # owner 🔑 Access button screen
 src/buttons.py     # inline menus and callback data
@@ -341,6 +397,7 @@ tests/             # unittest suite (stdlib only, plus handler tests
 deploy/            # systemd unit + deploy script
 data/faq.example.md  # example content — client docs go in data/ (gitignored)
 demo/faq.md        # mock demo documents used by the live demo
+demo/orders.json   # mock orders for the order lookup demo
 ```
 
 ## Design principles
@@ -351,6 +408,7 @@ demo/faq.md        # mock demo documents used by the live demo
   keep the extractive fallback for when the LLM is unavailable. Keep the
   post-checks in `src/answer.py` too (refusal detection, excerpt-token
   overlap) — the prompt alone is not the guardrail.
+- **Order lookups show status only.** Keep `src/orders.py` reading only the status, dates, carrier and tracking fields.
 - **Keep the no-LLM path working.** The bot must run with no `OPENAI_API_KEY`
   and without langchain/chromadb installed (keyword retrieval + extractive
   answers). Lazy-import anything heavy inside the function that needs it.
