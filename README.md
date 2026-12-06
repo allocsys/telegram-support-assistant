@@ -289,6 +289,16 @@ On every start the bot sets Telegram's "/" command menu (/start, /menu, /help; a
 
 **Changing the intro:** set `BOT_DESCRIPTION` (and optionally `BOT_SHORT_DESCRIPTION`) in the host's environment settings (on Render: service → Environment) and save. The bot restarts and applies it. Leave empty for the default. Telegram caches the intro: to see the change, delete the chat with the bot and open it again.
 
+## Free hosting (webhook mode)
+
+By default the bot polls Telegram (`BOT_MODE=polling`), which needs an always-on host such as a Render background worker. To run on a host that sleeps when idle, such as a Render **free web service**, set `BOT_MODE=webhook` (`render.free.yaml` does this). Telegram then calls the bot, and the first message after a quiet spell wakes it (about a minute).
+
+- The public URL comes from `WEBHOOK_URL`, or `RENDER_EXTERNAL_URL` on Render. It must be https. The URL path and the secret header Telegram sends are derived from `BOT_TOKEN`; `WEBHOOK_PATH` and `WEBHOOK_SECRET` override them.
+- `PORT` is read from the host (default 10000).
+- Messages sent while the service slept are kept by Telegram and delivered on wake. Set `WEBHOOK_DROP_PENDING=true` to discard them instead.
+- A free web service has a wiped disk on every restart, so keep `DATABASE_URL` set (see below).
+- To go back to a worker, deploy `render.yaml` or set `BOT_MODE=polling`. Nothing else changes.
+
 ## Keeping data across redeploys
 
 Hosts such as Render workers wipe the disk on every deploy, which would lose

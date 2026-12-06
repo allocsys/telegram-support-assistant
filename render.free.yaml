@@ -1,0 +1,50 @@
+# FREE-TIER VARIANT of render.yaml: a free web service in webhook mode instead
+# of a paid background worker. Use it by pointing a Blueprint at this file.
+#
+# Trade-offs of a free web service: it sleeps after 15 minutes without traffic
+# and takes about a minute to wake on the next message (the message is kept by
+# Telegram and delivered once it is up); the 750 free hours a month are shared
+# by the whole workspace; the disk is wiped on every restart, so keep
+# DATABASE_URL set (free Postgres databases expire, check yours).
+# render.yaml (worker, long polling) is unchanged: to go back, deploy that one
+# or set BOT_MODE=polling on a worker.
+# The service lives in the same project and environment as the other bots, so
+# it can link the shared "Projectenvs" environment group (Render only allows a
+# link from inside the group's own environment).
+projects:
+  - name: Freelance projects
+    environments:
+      - name: Production
+        services:
+          - type: web
+            name: telegram-support-assistant
+            runtime: python
+            plan: free
+            buildCommand: pip install -r requirements.txt
+            startCommand: python main.py
+            # No healthCheckPath on purpose: the webhook server only answers Telegram's
+            # POST, so Render just checks that the port is open.
+            envVars:
+              # Render environment group "Projectenvs": ADMIN_IDS, DATABASE_URL
+              # and GEMINI_API_KEYS are shared with the other bots through it.
+              - fromGroup: Projectenvs
+              - key: BOT_MODE
+                value: webhook
+              - key: PYTHON_VERSION
+                value: 3.12.8
+              # This bot's own token from @BotFather (set in the Render dashboard).
+              - key: BOT_TOKEN
+                sync: false
+              # DATABASE_URL (from the group) is shared with the other bots, so
+              # this bot MUST use its own namespace or it would read and write
+              # their documents, settings, access grants and logs.
+              - key: PERSIST_NAMESPACE
+                value: telegram-support-assistant
+              # Mock demo documents and orders ship in the repo (demo/). Real
+              # client documents go in data/ (gitignored) on a real deployment.
+              - key: DOCS_DIR
+                value: demo
+              - key: ORDER_SOURCE
+                value: demo/orders.json
+              # Live-agent handoff stays off until a staff group is chosen: add
+              # STAFF_CHAT_ID in the dashboard to turn it on.

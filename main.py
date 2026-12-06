@@ -87,6 +87,7 @@ from src.rag import FAQBot
 from src.retrieval import search_chunks
 from src.screens import ScreenCache
 from src.sender import send_reply
+from src.webhook import bot_mode, webhook_settings
 from src.wipe import (
     CATEGORIES as DELETE_CATEGORIES,
     CONFIRM_SECONDS,
@@ -1923,7 +1924,22 @@ def main() -> None:
     # drop_pending_updates: after downtime, don't answer a stale backlog of
     # questions (each with an LLM call) — start fresh.
     try:
-        app.run_polling(allowed_updates=ALLOWED_UPDATES, drop_pending_updates=True)
+        if bot_mode(os.environ) == "webhook":
+            # Free web hosts sleep when idle; Telegram calls the bot instead of the
+            # bot polling. Updates queued while it slept are kept (see src/webhook.py).
+            hook = webhook_settings(os.environ, config.bot_token)
+            log.info("Webhook mode on port %d.", hook.port)
+            app.run_webhook(
+                listen=hook.listen,
+                port=hook.port,
+                url_path=hook.url_path,
+                webhook_url=hook.webhook_url,
+                secret_token=hook.secret_token,
+                allowed_updates=ALLOWED_UPDATES,
+                drop_pending_updates=hook.drop_pending,
+            )
+        else:
+            app.run_polling(allowed_updates=ALLOWED_UPDATES, drop_pending_updates=True)
     finally:
         if persistence is not None:
             persistence.close()  # last log flush on shutdown
